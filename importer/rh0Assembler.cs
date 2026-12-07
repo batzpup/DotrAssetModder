@@ -93,7 +93,10 @@ public static class Rh0Assembler
     public delegate bool ConfirmReduction(OverflowCategory category, int categoryBytes, int totalBytes, int budget);
 
     /// See the page cap in Assemble.
-    public const int MaxModelTexturePages = 31;
+    public const int MaxModelTexturePages = 22;
+
+    /// GS pages the game sets aside for all of a model's palettes together.
+    private const int SharedClutPages = 2;
 
     /// Largest width/height (power of two) a texture is rebuilt at.
     public const int MaxTextureDim = 512;
@@ -106,7 +109,7 @@ public static class Rh0Assembler
         /// its pages were drawn from instead (the wrong texture).
         public List<(int Slot, int Onto)> ShedTextureSlots = new();
 
-        /// GS pages the textures take (one per RH2 section), and how many halvings the page cap made.
+        /// GS pages the textures take in game, and how many halvings the page cap made.
         public int TexturePages;
         public int HalvedForPages;
 
@@ -315,11 +318,12 @@ public static class Rh0Assembler
         }
 
         /* GS page cap (custom models): SzModel_LoadTexture_Pipe @ 0x1EA2A0 uploads every texture
-           of the model on each draw, back to back from RhBase_GetUserGsAddress, one 8 KB page per
-           RH2 section, with no limit check: too many pages overwrite the GS memory past them and
-           the screen flashes when the model is drawn (45 pages did). The most a playable retail
-           monster uses is 31 (Electromagnetic Bagworm; Summoned Lord Exodia's 35 is not a
-           playable card), so halve the largest supplied texture until the model fits that. */
+           of the model on each draw, back to back from RhBase_GetUserGsAddress, with no limit check:
+           too many pages overwrite the GS memory past them and the screen flashes when the model
+           is drawn. The palettes share 2 pages (the upload @ 0x202FB0 packs them there) and every
+           other RH2 section takes one 8 KB page. The most a playable retail monster uses that way
+           is 22 (card 374; Summoned Lord Exodia's 30 is not a playable card), so halve the largest
+           supplied texture until the model fits that. */
         if (ownSizeTextures)
         {
             var pageFloor = new bool[texCount];
@@ -1095,7 +1099,7 @@ public static class Rh0Assembler
 
     private static int Align16(int value) => (value + (AlignmentBytes - 1)) & ~(AlignmentBytes - 1);
 
-    // An RH2's section count (+0x58): SzText_Load_Pipe uploads one 8 KB GS page per section.
+    // An RH2's section count (+0x58): its palette, then one 8 KB GS page per image section.
     private static int Rh2Pages(byte[] rh2)
     {
         if (rh2 == null || rh2.Length < 0x5A)
@@ -1107,10 +1111,10 @@ public static class Rh0Assembler
 
     private static int TexturePages(byte[][] rh2, int textureCount)
     {
-        int pages = 0;
+        int pages = SharedClutPages;
         for (int i = 0; i < textureCount; i++)
         {
-            pages += Rh2Pages(rh2[i]);
+            pages += Math.Max(Rh2Pages(rh2[i]) - 1, 0);
         }
         return pages;
     }

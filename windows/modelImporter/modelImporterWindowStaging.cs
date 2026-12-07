@@ -161,6 +161,13 @@ public partial class ModelImporterWindow
 
         byte[] bytes = import.Block;
         reportWarnings.AddRange(import.Warnings);
+        // Save writes the whole block at the card's slot: a longer one runs into the next card.
+        if (bytes.Length > GameTables.MonsterSlotSize)
+        {
+            reportOk = false;
+            report = $"card {index:000} is {bytes.Length:N0} B, over the {GameTables.MonsterSlotSize:N0} B slot - not staged.";
+            return;
+        }
         monsterStaged[index] = bytes;
         monsterStagedFrom[index] = label;
         cardEdits.Remove(index); // StageCardEdit records an edit again
