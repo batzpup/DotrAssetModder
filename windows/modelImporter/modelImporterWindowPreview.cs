@@ -572,13 +572,15 @@ The radius of an import can be set in the Convert window's Game tab.";
         return new Vector3((float)(x * degreesPerRadian), (float)(y * degreesPerRadian), (float)(z * degreesPerRadian));
     }
 
-    // Each gizmo's centre with the values as they stand: Move on node 0 moved by Move, Rotate on
-    // the point the body turns about (TurnCentre) moved by Move, Pivot on node 1.
+    /* Each gizmo's centre with the values as they stand: Move on the body's own node 0 point
+       (where S R (x - P) + P + Move puts node 0: it rides with the body, so it holds still while
+       the Pivot is dragged), Rotate on the point the body turns about (TurnCentre) moved by Move,
+       Pivot on node 1. */
     Vector3 GizmoCentre(int kind)
     {
         if (kind == GizmoMove)
         {
-            return LiveWorld(NodeZero() + MoveApplied());
+            return LiveWorld(NodeZero() + MoveApplied() - PivotPositionShift(optScale, RotateApplied(), LivePivot()));
         }
         if (kind == GizmoRotate)
         {
@@ -613,7 +615,9 @@ The radius of an import can be set in the Convert window's Game tab.";
         }
         else
         {
+            Vector3 pivotBefore = LivePivot();
             optPivotAt = value;
+            KeepBodyStill(pivotBefore); // the body stays put while the Pivot is dragged
         }
     }
 

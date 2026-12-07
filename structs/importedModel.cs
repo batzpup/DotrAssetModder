@@ -61,6 +61,11 @@ public sealed class ImportedPrimitive
     /// GS TEST_1 low 20 bits from an extracted name ("_t703FD": the AREF 63 cutout); 0 = the
     /// chain's default (0x7000C opaque, 0x7000D alpha).
     public uint GsTest;
+    /// A custom glb's BLEND material with opaque covered texels, drawn as glTF viewers draw
+    /// BLEND: after the opaque pages, in glb order, without writing depth (GsTest
+    /// NoDepthWriteTest). It stays in the main chain because the alpha chain is depth-sorted
+    /// per polygon by the CPU (lRhModelCpu_SortPolygon), which loses the glb order.
+    public bool BlendOver;
     public Vector4 BaseColor = Vector4.One; // RGBA 0..1
     /// The material record's c0 and c2 rows (+0x10 / +0x30), which a glb has no field for;
     /// an extracted glb carries them in DOTR_blend, anything else gets the retail defaults.
@@ -158,6 +163,10 @@ public sealed class ImportedModel
     /// to coverage (texel alpha >= 8 -> opaque, else a hole) instead of at half alpha, because the
     /// strength now comes from the page's c1.w (see ParsePlainAlpha).
     public HashSet<int> CoverageAlphaSlots = new();
+
+    /// Coverage cut per CoverageAlphaSlots slot when it is not 8: a MASK material's
+    /// alphaCutoff (x255), so the texels glTF viewers discard become holes here too.
+    public Dictionary<int, byte> CoverageThresholds = new();
 
     /// Decoded alpha planes of base-colour images, by glb image index (ParsePlainAlpha).
     internal Dictionary<int, (int W, int H, byte[] A)?> AlphaPlanes = new();

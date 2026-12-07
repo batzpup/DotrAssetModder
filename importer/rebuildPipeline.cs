@@ -371,9 +371,23 @@ public static class RebuildPipeline
            free: the GS never back-face culls and the extractor re-orients triangles by vertex
            normals on read. */
         var materialStrips = new List<(MatKey Key, EncStrip Strip)>();
+        /* BlendOver primitives keep their glb order: consecutive ones with one material share a
+           run (one page group), and a new material starts the next run, so A B A stays three
+           groups instead of merging into A A B. */
+        int drawRun = 0;
+        MatKey? lastBlendKey = null;
         foreach (var primitive in model.Primitives)
         {
             var materialKey = new MatKey(primitive.TextureIndex, primitive.IsAlt, primitive.BaseColor, primitive.RawColor1, primitive.Color0, primitive.Color2, primitive.Untextured, primitive.GsAlpha, primitive.GsTest);
+            if (primitive.BlendOver && !primitive.IsAlt)
+            {
+                var runlessKey = new MatKey(primitive.TextureIndex, false, primitive.BaseColor, primitive.RawColor1, primitive.Color0, primitive.Color2,
+                    primitive.Untextured, primitive.GsAlpha, primitive.GsTest);
+                if (lastBlendKey is not { } previous || !previous.Equals(runlessKey)) drawRun++;
+                lastBlendKey = runlessKey;
+                materialKey = new MatKey(primitive.TextureIndex, false, primitive.BaseColor, primitive.RawColor1, primitive.Color0, primitive.Color2,
+                    primitive.Untextured, primitive.GsAlpha, primitive.GsTest, drawRun);
+            }
             foreach (var strip in StripifyPrimitive(primitive, model, inverseRestWorldSkin, meshSlotOf, boneSigma == 1f))
                 materialStrips.Add((materialKey, strip));
         }
@@ -474,6 +488,7 @@ public static class RebuildPipeline
                     Color0 = materialGroup.Key.Color0,
                     Color2 = materialGroup.Key.Color2,
                     Untextured = materialGroup.Key.Untextured,
+                    DrawRun = materialGroup.Key.DrawRun,
                 };
                 foreach (var meshSlot in bones)
                     page.BoneBinds.Add(new EncBoneBind { VuAddr = slotToVu[meshSlot], Slot = meshSlot, VifEcho = 0 });
@@ -1888,10 +1903,15 @@ public static class RebuildPipeline
         public readonly bool Untextured;
         public readonly byte GsAlpha;
         public readonly uint GsTest;
+        /// BlendOver pages: 1.. = their run in glb order (GeometryWriter draws them last, in this
+        /// order); 0 = every other page.
+        public readonly int DrawRun;
 
         public MatKey(int textureIndex, bool isAlt, Vector4 baseColor, (int R, int G, int B)? rawColor1,
-                      (int R, int G, int B) color0, (int R, int G, int B) color2, bool untextured, byte gsAlpha = 0x44, uint gsTest = 0)
+                      (int R, int G, int B) color0, (int R, int G, int B) color2, bool untextured, byte gsAlpha = 0x44, uint gsTest = 0,
+                      int drawRun = 0)
         {
+            DrawRun = drawRun;
             TextureIndex = textureIndex;
             IsAlt = isAlt;
             GsAlpha = gsAlpha;
@@ -1926,8 +1946,9 @@ public static class RebuildPipeline
         }
 
         public bool Equals(MatKey other) => TextureIndex == other.TextureIndex && IsAlt == other.IsAlt && Red == other.Red && Green == other.Green && Blue == other.Blue && Alpha == other.Alpha
-                                        && Color0 == other.Color0 && Color2 == other.Color2 && Untextured == other.Untextured && GsAlpha == other.GsAlpha && GsTest == other.GsTest;
+                                        && Color0 == other.Color0 && Color2 == other.Color2 && Untextured == other.Untextured && GsAlpha == other.GsAlpha && GsTest == other.GsTest
+                                        && DrawRun == other.DrawRun;
         public override bool Equals(object? other) => other is MatKey key && Equals(key);
-        public override int GetHashCode() => HashCode.Combine(HashCode.Combine(TextureIndex, IsAlt, Red, Green, Blue, Alpha), Color0, Color2, Untextured, GsAlpha, GsTest);
+        public override int GetHashCode() => HashCode.Combine(HashCode.Combine(TextureIndex, IsAlt, Red, Green, Blue, Alpha), Color0, Color2, Untextured, GsAlpha, GsTest, DrawRun);
     }
 }

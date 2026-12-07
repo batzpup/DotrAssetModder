@@ -57,6 +57,10 @@ public sealed class SceneMaterial
     public string Name;
     public double[] Color; // RGBA 0..1
     public SKBitmap? Image; // shared between materials that use the same file
+    // glTF alphaMode / alphaCutoff of a glTF source (FBX and COLLADA leave them OPAQUE): the
+    // importer and viewer draw BLEND and MASK differently, so the converted glb keeps them.
+    public string AlphaMode = "OPAQUE";
+    public double AlphaCutoff = 0.5;
 
     public SceneMaterial(string name, double[] color, SKBitmap? image)
     {

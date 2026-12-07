@@ -1389,6 +1389,7 @@ static class ModelExtractor
             mesh.MslotToJoint[mesh.SortedMslots[i]] = i;
 
         var primFaces = new Dictionary<PrimitiveKey, (List<(int First, int Second, int Third)> Faces, float AlphaW)>();
+        var firstSeen = new Dictionary<PrimitiveKey, int>(); // page-stream order of each key
 
         // TEX0 persists into the alpha chain: a page with no dispatch of its own draws with
         // the opaque chain's last texture
@@ -1501,6 +1502,7 @@ static class ModelExtractor
                 {
                     entry = (new List<(int, int, int)>(), packet.AlphaW);
                     primFaces[key] = entry;
+                    firstSeen[key] = firstSeen.Count;
                 }
                 for (int i = 2; i < vertexCount; i++)
                 {
@@ -1519,8 +1521,16 @@ static class ModelExtractor
             }
         }
 
+        /* Main pages that write no depth (imported BlendOver) draw last in the main chain, in page
+           order, and before the alpha chain: the viewer's no-depth pass draws in primitive order,
+           so they keep that place here (no retail page uses this TEST, so retail order is kept). */
+        static bool NoDepthWrite(PrimitiveKey key) => !key.IsAlt && (key.GsTest & 0x300F) == 0x1001;
+        bool anyNoDepthWrite = primFaces.Keys.Any(NoDepthWrite);
+        int DrawGroup(PrimitiveKey key) => !anyNoDepthWrite ? 0 : key.IsAlt ? 2 : NoDepthWrite(key) ? 1 : 0;
         foreach (var primitiveKey in primFaces.Keys
-                     .OrderBy(sortKey => sortKey.TextureIndex).ThenBy(sortKey => sortKey.IsAlt).ThenBy(sortKey => sortKey.Alpha)
+                     .OrderBy(DrawGroup)
+                     .ThenBy(sortKey => NoDepthWrite(sortKey) ? firstSeen[sortKey] : 0)
+                     .ThenBy(sortKey => sortKey.TextureIndex).ThenBy(sortKey => sortKey.IsAlt).ThenBy(sortKey => sortKey.Alpha)
                      .ThenBy(sortKey => sortKey.MaterialColor1).ThenBy(sortKey => sortKey.MaterialColor0).ThenBy(sortKey => sortKey.MaterialColor2)
                      .ThenBy(sortKey => sortKey.GsAlpha).ThenBy(sortKey => sortKey.GsTest).ThenBy(sortKey => sortKey.GsClamp).ThenBy(sortKey => sortKey.Prim))
         {
@@ -1973,6 +1983,11 @@ static class ModelExtractor
            empty texels" guard on a blended page, not a cutout (forest foliage: TEST
            0x7000D, ALPHA 0x48, material alpha 0x26). */
         bool trivialTest = (alphaTestMethod == 6 && alphaReference == 0) || alphaTestMethod == 1;
+
+        /* ATST NEVER + AFAIL FB_ONLY (GeometryWriter.NoDepthWriteTest) is no cutout: every pixel
+           is drawn, only the depth write is masked. An imported glb BLEND page (BlendOver), so it
+           goes back to the viewer's no-depth-write pass. */
+        if (alphaTest && alphaTestMethod == 0 && ((gsTest >> 12) & 0x3) == 1) return "alpha";
 
         /* Alpha-tested pages are cutouts first (TEST 0x703FD: ATE, GREATER, AREF 63), even
            when they also blend (the Bagworm flipbook). Retail's alpha chain never has

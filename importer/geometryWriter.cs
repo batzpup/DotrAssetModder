@@ -92,6 +92,7 @@ public sealed class EncPage
     public (int R, int G, int B) Color0 = (127, 127, 127); // material record +0x10
     public (int R, int G, int B) Color2 = (255, 255, 255); // material record +0x30
     public bool Untextured;             // strips drawn with PRIM TME off (retail's 131 untextured strips)
+    public int DrawRun;                 // >0: a BlendOver page, drawn after the other main pages in run order
     public List<EncStrip> Strips = new();
     public List<EncBoneBind> BoneBinds = new();
     public int TextureIndex;                  // keys the texture dispatch table
@@ -131,6 +132,13 @@ public static class GeometryWriter
     private const uint TemplateZShared = 0x00008412;
     private const int MatrixEntrySize = 0x70;  // 7 qwords per mesh-slot matrix entry
 
+    /* TEST_1 for a page that must not write depth (a glb BLEND page, drawn like the viewer's
+       no-depth-write pass). The page records set no ZBUF_1 (ZMSK), so the alpha test does it:
+       ATE on, ATST NEVER, AFAIL FB_ONLY makes every pixel fail and be written to the frame
+       buffer only; ZTE on with ZTST GREATER (retail's) keeps the depth test. The next page
+       record sets TEST_1 again. */
+    public const uint NoDepthWriteTest = 0x1u | (0u << 1) | (1u << 12) | (1u << 16) | (3u << 17); // 0x71001
+
     /// Encode all pages. Main pages (IsAlt==false) go to Section1/Section2; alt pages to the
     /// *Alt sections. `maxMeshSlot` = highest meshSlot assigned in the node tree (1+7k grid);
     /// it sizes the Section1 matrix table, which the engine writes at slot*0x10 for EVERY
@@ -140,8 +148,11 @@ public static class GeometryWriter
         var mainPages = new List<EncPage>();
         var altPages = new List<EncPage>();
         foreach (var page in pages) (page.IsAlt ? altPages : mainPages).Add(page);
-        // Stable group by texture: one texture-context record per texture per section.
-        mainPages = mainPages.OrderBy(page => page.TextureIndex).ToList();
+        // Stable group by texture: one texture-context record per texture per section. BlendOver
+        // pages (DrawRun > 0) come last, in glb order: they write no depth, so they must follow
+        // what they cover, and later ones draw over earlier ones as in the viewer.
+        mainPages = mainPages.Where(page => page.DrawRun == 0).OrderBy(page => page.TextureIndex)
+            .Concat(mainPages.Where(page => page.DrawRun > 0).OrderBy(page => page.DrawRun)).ToList();
         altPages = altPages.OrderBy(page => page.TextureIndex).ToList();
 
         var result = new GeometryWriteResult();

@@ -918,6 +918,8 @@ public static class GlbImporter
     {
         var testMatch = System.Text.RegularExpressions.Regex.Match(name, @"_t([0-9A-Fa-f]{5})(?:_|$)");
         if (testMatch.Success) primitive.GsTest = Convert.ToUInt32(testMatch.Groups[1].Value, 16);
+        // an extracted BlendOver page: keep it last in the main chain
+        if (primitive.GsTest == GeometryWriter.NoDepthWriteTest && !primitive.IsAlt) primitive.BlendOver = true;
         var gsMatch = System.Text.RegularExpressions.Regex.Match(name, @"_gs([0-9A-Fa-f]{2})(?:_|$)");
         if (gsMatch.Success) { primitive.GsAlpha = Convert.ToByte(gsMatch.Groups[1].Value, 16); return; }
         try
@@ -936,11 +938,17 @@ public static class GlbImporter
     }
 
     /// A custom glb's translucent material without a DotR blend of its own (alphaMode BLEND or
-    /// MASK, alpha in the texture and/or the base colour factor). DotR's alpha is one value per
-    /// page (c1.w, 128 = 1.0) times a 1-bit texture alpha, so the texture alpha under this
-    /// primitive's triangles is sampled: no translucent texels -> a cutout (TEST 0x703FD, AREF 63)
-    /// if it has holes, else opaque; otherwise the alpha chain (normal blend) with c1.w = the mean
-    /// alpha of the covered texels and the texture alpha cut to coverage (CoverageAlphaSlots).
+    /// MASK, alpha in the texture and/or the base colour factor), matched to how the viewer
+    /// (AnimatedGltfModel.Draw) shows it. A material whose image has no alpha and whose factor is
+    /// opaque is drawn opaque, as the viewer does. DotR's alpha is one value per page (c1.w,
+    /// 128 = 1.0) times a 1-bit texture alpha, so the texture alpha under this primitive's
+    /// triangles is sampled:
+    ///   MASK: a cutout (TEST 0x703FD) at the material's alphaCutoff if it leaves holes.
+    ///   BLEND, opaque covered texels without holes: BlendOver, drawn after the opaque pages
+    ///     without writing depth, in glb order (the viewer's no-depth-write pass); with holes, a
+    ///     cutout like MASK.
+    ///   BLEND, translucent: the alpha chain (normal blend) with c1.w = the mean alpha of the
+    ///     covered texels and the texture alpha cut to coverage (CoverageAlphaSlots).
     private static void ParsePlainAlpha(Material? material, ImportedPrimitive primitive, ImportedModel importedModel)
     {
         try
@@ -952,21 +960,41 @@ public static class GlbImporter
                 && (blend["gsAlpha"] != null || blend["mode"]?.GetValue<string>() is "additive" or "multiply")) return;
             float factor = Math.Clamp(primitive.BaseColor.W, 0f, 1f);
             var plane = AlphaPlane(material, importedModel);
+            // the viewer's veto: an image without any alpha makes the alphaMode a DCC default
+            if (factor >= 0.97f && (plane == null || Array.TrueForAll(plane.Value.A, alpha => alpha == 255)))
+            {
+                primitive.BaseColor = primitive.BaseColor with { W = 1f };
+                return;
+            }
+            bool mask = material.Alpha == AlphaMode.MASK;
+            // MASK keeps texels at or over alphaCutoff (glTF); BLEND keeps any visible texel
+            byte holeBelow = mask ? (byte)Math.Clamp((int)MathF.Ceiling(material.AlphaCutoff * 255f), 1, 255) : (byte)8;
             long sampleCount = 0, holes = 0; double sum = 0;
             if (plane is { } alphaPlane)
                 foreach (byte alpha in SampleAlpha(primitive, alphaPlane.W, alphaPlane.H, alphaPlane.A))
                 {
                     sampleCount++;
-                    if (alpha < 8) holes++; else sum += alpha / 255.0;
+                    if (alpha < holeBelow) holes++; else sum += alpha / 255.0;
                 }
             float mean = sampleCount > holes ? (float)(sum / (sampleCount - holes)) : 1f;
-            if (material.Alpha == AlphaMode.MASK) mean = 1f;   // a cutout: coverage only
+            if (mask) mean = 1f;   // a cutout: coverage only
             float effectiveAlpha = mean * factor;
             if (effectiveAlpha >= 0.97f)
             {
                 primitive.BaseColor = primitive.BaseColor with { W = 1f };
+                if (!mask && holes == 0)
+                {
+                    primitive.BlendOver = true;
+                    primitive.GsTest = GeometryWriter.NoDepthWriteTest;
+                    return;
+                }
                 if (holes == 0) return;
+                // holes: a cutout. Its depth write stays, since the alpha test that masks the
+                // depth write cannot also cut the holes, and main pages never blend (no ABE).
                 primitive.GsTest = 0x703FD;
+                if (primitive.TextureIndex >= 0 && holeBelow != 8)
+                    importedModel.CoverageThresholds[primitive.TextureIndex] =
+                        Math.Max(holeBelow, importedModel.CoverageThresholds.GetValueOrDefault(primitive.TextureIndex, (byte)8));
             }
             else
             {
@@ -1092,6 +1120,7 @@ public static class GlbImporter
         model.MatTexRemap.Clear();
         model.OpaqueAlphaSlots.Clear();
         model.CoverageAlphaSlots.Clear();
+        model.CoverageThresholds.Clear();
         model.AppliedTexMerges = null;
     }
 
@@ -1250,7 +1279,10 @@ public static class GlbImporter
                 if (model.OpaqueAlphaSlots.Contains(textureIndex))
                     for (int alphaIndex = 3; alphaIndex < rgba.Length; alphaIndex += 4) rgba[alphaIndex] = 255;
                 else if (model.CoverageAlphaSlots.Contains(textureIndex))
-                    for (int alphaIndex = 3; alphaIndex < rgba.Length; alphaIndex += 4) rgba[alphaIndex] = rgba[alphaIndex] >= 8 ? (byte)255 : (byte)0;
+                {
+                    byte keepFrom = model.CoverageThresholds.GetValueOrDefault(textureIndex, (byte)8);
+                    for (int alphaIndex = 3; alphaIndex < rgba.Length; alphaIndex += 4) rgba[alphaIndex] = rgba[alphaIndex] >= keepFrom ? (byte)255 : (byte)0;
+                }
                 inputs.Add(new Rh0Assembler.TextureInput {
                     TextureIndex = textureIndex,
                     Rgba = rgba,

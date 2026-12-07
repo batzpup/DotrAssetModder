@@ -237,9 +237,13 @@ public static class SceneGlbWriter
 
         Material?[] glbMaterials = new Material?[scene.Materials.Count];
         List<byte[]> texturePngs = new List<byte[]>();
+        List<Texture> glbTextures = new List<Texture>();
+        // one material per image and alpha state: BLEND/MASK materials on a shared image stay apart
+        List<(int Image, string Alpha)> textureMaterialKeys = new List<(int, string)>();
         List<Material> textureMaterials = new List<Material>();
         List<double[]> colourKeys = new List<double[]>();
         List<Material> colourMaterials = new List<Material>();
+        List<string> colourAlphaKeys = new List<string>();
         Dictionary<SKBitmap, byte[]> pngCache = new Dictionary<SKBitmap, byte[]>();
         List<int> usedMaterials = new List<int>();
         foreach (SceneMesh mesh in scene.Meshes)
@@ -268,27 +272,34 @@ public static class SceneGlbWriter
                     png = PngBytes(sceneMaterial.Image, maxTextureSize);
                     pngCache[sceneMaterial.Image] = png;
                 }
-                Material? existingMaterial = null;
+                int imageNumber = -1;
                 for (int k = 0; k < texturePngs.Count; k++)
                 {
                     if (SameBytes(texturePngs[k], png!))
                     {
-                        existingMaterial = textureMaterials[k];
+                        imageNumber = k;
                     }
                 }
-                if (existingMaterial != null)
+                if (imageNumber < 0)
                 {
-                    glbMaterials[materialIndex] = existingMaterial;
+                    imageNumber = texturePngs.Count;
+                    Image glbImage = model.CreateImage($"tex{imageNumber}");
+                    glbImage.Content = new MemoryImage(png!);
+                    // no sampler: the importer and viewer take glTF's default, repeat
+                    texturePngs.Add(png!);
+                    glbTextures.Add(model.UseTexture(glbImage, (TextureSampler)null!));
+                }
+                string alphaKey = AlphaKey(sceneMaterial);
+                int existingIndex = textureMaterialKeys.IndexOf((imageNumber, alphaKey));
+                if (existingIndex >= 0)
+                {
+                    glbMaterials[materialIndex] = textureMaterials[existingIndex];
                     continue;
                 }
-                int imageNumber = texturePngs.Count;
-                Image glbImage = model.CreateImage($"tex{imageNumber}");
-                glbImage.Content = new MemoryImage(png!);
-                // no sampler: the importer and viewer take glTF's default, repeat
-                Texture glbTexture = model.UseTexture(glbImage, (TextureSampler)null!);
                 Material glbMaterial = NewMaterial(model, $"mat_tex{imageNumber}");
-                glbMaterial.FindChannel("BaseColor")!.Value.SetTexture(0, glbTexture);
-                texturePngs.Add(png!);
+                glbMaterial.FindChannel("BaseColor")!.Value.SetTexture(0, glbTextures[imageNumber]);
+                ApplyAlpha(glbMaterial, sceneMaterial);
+                textureMaterialKeys.Add((imageNumber, alphaKey));
                 textureMaterials.Add(glbMaterial);
                 glbMaterials[materialIndex] = glbMaterial;
             }
@@ -302,7 +313,7 @@ public static class SceneGlbWriter
                 Material? existingMaterial = null;
                 for (int k = 0; k < colourKeys.Count; k++)
                 {
-                    if (SameColour(colourKeys[k], key))
+                    if (SameColour(colourKeys[k], key) && colourAlphaKeys[k] == AlphaKey(sceneMaterial))
                     {
                         existingMaterial = colourMaterials[k];
                     }
@@ -315,7 +326,9 @@ public static class SceneGlbWriter
                 Material glbMaterial = NewMaterial(model, $"mat_color{colourKeys.Count}");
                 MaterialChannel baseColor = glbMaterial.FindChannel("BaseColor")!.Value;
                 baseColor.Color = new Vector4((float)key[0], (float)key[1], (float)key[2], (float)key[3]);
+                ApplyAlpha(glbMaterial, sceneMaterial);
                 colourKeys.Add(key);
+                colourAlphaKeys.Add(AlphaKey(sceneMaterial));
                 colourMaterials.Add(glbMaterial);
                 glbMaterials[materialIndex] = glbMaterial;
             }
@@ -500,6 +513,31 @@ public static class SceneGlbWriter
         info.Animations = animInfo;
         info.Glb = model.WriteGLB().ToArray();
         return info;
+    }
+
+    /* The source's alphaMode: BLEND keeps its base colour alpha (the textured material drops the
+       factor's RGB, as before), MASK its cutoff. OPAQUE writes nothing, as before. */
+    static string AlphaKey(SceneMaterial sceneMaterial) => sceneMaterial.AlphaMode switch
+    {
+        "BLEND" => FormattableString.Invariant($"BLEND {MeshBuild.RoundHalfToEven(sceneMaterial.Color[3], 3)}"),
+        "MASK" => FormattableString.Invariant($"MASK {sceneMaterial.AlphaCutoff}"),
+        _ => "OPAQUE",
+    };
+
+    static void ApplyAlpha(Material glbMaterial, SceneMaterial sceneMaterial)
+    {
+        if (sceneMaterial.AlphaMode == "BLEND")
+        {
+            glbMaterial.Alpha = AlphaMode.BLEND;
+            MaterialChannel baseColor = glbMaterial.FindChannel("BaseColor")!.Value;
+            Vector4 colour = baseColor.Color;
+            baseColor.Color = colour with { W = (float)MeshBuild.RoundHalfToEven(sceneMaterial.Color[3], 3) };
+        }
+        else if (sceneMaterial.AlphaMode == "MASK")
+        {
+            glbMaterial.Alpha = AlphaMode.MASK;
+            glbMaterial.AlphaCutoff = (float)sceneMaterial.AlphaCutoff;
+        }
     }
 
     // A double-sided material, not metallic and fully rough, as toglb.py writes them.

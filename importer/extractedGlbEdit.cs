@@ -8,7 +8,9 @@ namespace DotrAssetModder;
    card back into its own block like any glb. The options mean what they mean on an import:
      Scale / Rotate / Move: the body relative to node 0 (scale and turn about node 1 where the
        Pivot puts it, then move, in node 0's axes); node 1 does not move.
-     Pivot: node 1 (its rest offset and every key) relative to node 0; the body does not move.
+     Pivot: node 1 (its rest offset and every key) relative to node 0. It is also where the body
+       turns, so at Scale 1 and no Rotate the body does not move; otherwise the Convert window
+       moves Position with it (ModelImporterWindow.KeepBodyStill) so the body stays put.
    The glb is the extractor's: MrgRoot -> node 0 -> node 1 -> ..., each node carrying only
    translation and rotation, its accumulated scale on a `_bone` leaf child. Node 1 turns
    inside the motions, so a child of node 1 takes the edit as a key at every frame the

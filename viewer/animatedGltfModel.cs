@@ -624,6 +624,8 @@ public sealed class AnimatedGltfModel : IDisposable
             renderable.Additive = false;
             renderable.AlphaBlend = material != null && material.Alpha == AlphaMode.BLEND;
             renderable.AlphaMask = material != null && material.Alpha == AlphaMode.MASK;
+            // glTF's own cutoff (the importer cuts the texture at the same value)
+            if (renderable.AlphaMask) renderable.AlphaCutoff = Math.Clamp(material!.AlphaCutoff, 0f, 1f);
         }
 
         Vector4 color = Vector4.One;
@@ -663,10 +665,11 @@ public sealed class AnimatedGltfModel : IDisposable
                     RlImage cpuImage = GlbImporter.DecodeImage(memoryImage);
                     if (cpuImage.Width > 0 && cpuImage.Height > 0)
                     {
-                        if (!hasDotrBlend && (renderable.AlphaBlend || renderable.AlphaMask) && !ImageHasAlpha(cpuImage))
+                        if (!hasDotrBlend && (renderable.AlphaBlend || renderable.AlphaMask) && color.W >= 0.97f && !ImageHasAlpha(cpuImage))
                         {
-                            // The alphaMode guess is wrong: the texture has no transparent texels,
-                            // so an opaque mesh must not go into the no-depth-write blend pass.
+                            // The alphaMode guess is wrong: neither the texture nor the base colour
+                            // is transparent, so an opaque mesh must not go into the no-depth-write
+                            // blend pass (GlbImporter.ParsePlainAlpha makes the same call).
                             renderable.AlphaBlend = false;
                             renderable.AlphaMask = false;
                         }

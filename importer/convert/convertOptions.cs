@@ -15,8 +15,10 @@ public sealed class ConvertOptions
     public double TranslateY;
     public double TranslateZ;
     /* Where node 1 (what the game scales and turns the model about, and the camera aims at)
-       sits, in game units from node 0 (the source's own origin). Translate does not change it;
-       the body stays put around node 0. */
+       sits, in game units from node 0 (the source's own origin). Translate does not change it.
+       Scale and Rotate turn the body about it (body = S R (x - P) + P + T), so with either set a
+       new PivotPoint alone moves the body; the Convert window keeps the body still by giving
+       Translate (S R - I) times the Pivot's move (ModelImporterWindow.KeepBodyStill). */
     public double[] PivotPoint = new double[3];
     // Bind at the first animation's frame 0 instead of the skin's bind pose.
     public bool RestFromAnim;

@@ -810,6 +810,9 @@ public static class GltfSourceReader
                 name = "material" + glbMaterialIndex;
             }
             materialIndexByGlb[glbMaterialIndex] = scene.AddMaterial(name, color, bitmap);
+            SceneMaterial added = scene.Materials[materialIndexByGlb[glbMaterialIndex]];
+            added.AlphaMode = glbMaterial.Alpha.ToString().ToUpperInvariant();
+            added.AlphaCutoff = glbMaterial.AlphaCutoff;
         }
         index = materialIndexByGlb[glbMaterialIndex];
         texCoordSet = texCoordSetByMaterial[glbMaterialIndex];

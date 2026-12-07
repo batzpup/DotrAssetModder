@@ -440,9 +440,12 @@ until the radius passes 133 (x0.3). Set Radius to keep the shrink fixed.");
             pivotReset = "Reset";
             pivotStart = cardPivotRest;
         }
+        Vector3 pivotBefore = LivePivot();
         changed |= AxisRow("Pivot", "pivot", ref optPivotOn, ref optPivotAt, 0.1f, pivotReset, nameAt, valuesAt,
-            "Where node 1 sits: the point the game scales and turns the model about and where the camera focuses",
+            "Where node 1 sits: the point the game scales and turns the model about and where the camera focuses.\n" +
+            "Moving it leaves the body where it is (Position takes up the difference while Scale or Rotate is set).",
             new string[] { }, pivotStart);
+        KeepBodyStill(pivotBefore);
         ImGui.EndDisabled();
         ImGui.EndDisabled();
         return changed;
@@ -535,6 +538,38 @@ Off: it is not applied and hides gizmos.");
             vector.Z = value;
         }
         return vector;
+    }
+
+    /* After the Pivot changed from `pivotBefore` (LivePivot): keep the body where it was. The
+       converter and the card edit scale and turn the body about the Pivot (body = S R (x - P) + P
+       + Move), so a Pivot moved by d alone would shift the body by (I - S R) d: with Scale or
+       Rotate set, the model ran off while the Pivot was dragged. Position takes (S R - I) d instead
+       (turned on, from zero, if it was off), which leaves every point of the body still. */
+    void KeepBodyStill(Vector3 pivotBefore)
+    {
+        Vector3 shift = PivotPositionShift(optScale, RotateApplied(), LivePivot() - pivotBefore);
+        if (shift == Vector3.Zero)
+        {
+            return;
+        }
+        if (!optMoveOn)
+        {
+            optMoveOn = true;
+            optMove = Vector3.Zero;
+        }
+        optMove += shift;
+    }
+
+    // (S R - I) d: the Position change that keeps the body still while the Pivot moves by d.
+    // Exactly zero at Scale 1 and no Rotate.
+    internal static Vector3 PivotPositionShift(float scale, Vector3 rotateDeg, Vector3 pivotDelta)
+    {
+        if (pivotDelta == Vector3.Zero)
+        {
+            return Vector3.Zero;
+        }
+        Matrix4 turn = Matrix4.EulerAngles(rotateDeg.X, rotateDeg.Y, rotateDeg.Z);
+        return scale * Turn(turn, pivotDelta) - pivotDelta;
     }
 
     // Move as the converter gets it: zero while its toggle is off.
